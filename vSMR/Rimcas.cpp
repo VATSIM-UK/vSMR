@@ -541,6 +541,7 @@ void CRimcas::TrackDeparture(CRadarTarget Rt, CFlightPlan fp,
   if (onAssignedRunway && DepartedAircraft.find(callsign) == DepartedAircraft.end()) {
     DepartureInfo info;
     info.callsign = callsign;
+    info.runway = runwayArea;
     if (info.callsign.length() > 8) {
       info.callsign = info.callsign.substr(0, 8);
     }

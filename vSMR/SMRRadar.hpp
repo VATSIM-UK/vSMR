@@ -115,7 +115,8 @@ public:
   bool depWindowShowWake = true;
   bool depWindowShowFreq = true;
   bool depWindowShowTime = true;
-  RECT DepartureWindowArea = {500, 300, 700, 400};
+  // One departure window per runway, keyed by "<airport>_<runway>"
+  map<string, RECT> DepartureWindowAreas;
   clock_t monitorVisualPreviewUntil = 0;
 
   map<string, RECT> TimePopupAreas;

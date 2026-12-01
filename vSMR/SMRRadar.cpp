@@ -272,6 +272,7 @@ void CSMRRadar::LoadProfile(string profileName) {
 void CSMRRadar::OnAsrContentLoaded(bool Loaded) {
 
   TimePopupAreas.clear();
+  DepartureWindowAreas.clear();
 
   const char *p_value;
 
@@ -334,12 +335,6 @@ void CSMRRadar::OnAsrContentLoaded(bool Loaded) {
   if ((p_value = GetDataFromAsr("DepWindowColTime")) != NULL)
     depWindowShowTime = atoi(p_value) == 1 ? true : false;
 
-  if ((p_value = GetDataFromAsr("DepWindowPosX")) != NULL)
-    DepartureWindowArea.left = atoi(p_value);
-
-  if ((p_value = GetDataFromAsr("DepWindowPosY")) != NULL)
-    DepartureWindowArea.top = atoi(p_value);
-
   string temp;
 
   for (int i = 1; i < 3; i++) {
@@ -395,6 +390,16 @@ void CSMRRadar::OnAsrContentLoaded(bool Loaded) {
 
       if ((p_value = GetDataFromAsr(("ArrWindowPosY_" + windowId).c_str())) != NULL)
         area.top = atoi(p_value);
+
+      RECT &depArea = DepartureWindowAreas[windowId];
+      depArea.left = 500;
+      depArea.top = 300;
+
+      if ((p_value = GetDataFromAsr(("DepWindowPosX_" + windowId).c_str())) != NULL)
+        depArea.left = atoi(p_value);
+
+      if ((p_value = GetDataFromAsr(("DepWindowPosY_" + windowId).c_str())) != NULL)
+        depArea.top = atoi(p_value);
 
       if (rwy.IsElementActive(true, 0) || rwy.IsElementActive(true, 1) ||
           rwy.IsElementActive(false, 0) || rwy.IsElementActive(false, 1)) {
@@ -469,10 +474,13 @@ void CSMRRadar::OnAsrContentToBeSaved() {
                 std::to_string(int(depWindowShowFreq)).c_str());
   SaveDataToAsr("DepWindowColTime", "Departure Timer Show Time",
                 std::to_string(int(depWindowShowTime)).c_str());
-  SaveDataToAsr("DepWindowPosX", "Departure Timer Window X",
-                std::to_string(DepartureWindowArea.left).c_str());
-  SaveDataToAsr("DepWindowPosY", "Departure Timer Window Y",
-                std::to_string(DepartureWindowArea.top).c_str());
+  // Departure timer positions are stored separately for each airport and runway.
+  for (const auto &area : DepartureWindowAreas) {
+    SaveDataToAsr(("DepWindowPosX_" + area.first).c_str(),
+                  "Departure Timer Window X", std::to_string(area.second.left).c_str());
+    SaveDataToAsr(("DepWindowPosY_" + area.first).c_str(),
+                  "Departure Timer Window Y", std::to_string(area.second.top).c_str());
+  }
 
   string temp = "";
 
@@ -679,7 +687,7 @@ void CSMRRadar::OnMoveScreenObject(int ObjectType, const char *sObjectId,
 
   // Handle Departure Timer Window movement
   if (ObjectType == RIMCAS_DEP_WINDOW) {
-    DepartureWindowArea = Area;
+    DepartureWindowAreas[sObjectId] = Area;
     OnAsrContentToBeSaved();
 
     if (!Released) {
@@ -1694,10 +1702,12 @@ bool CSMRRadar::OnCompileCommand(const char *sCommandLine) {
 }
 
 void CSMRRadar::ResetMonitorVisuals() {
-  DepartureWindowArea.left = 500;
-  DepartureWindowArea.top = 300;
-  DepartureWindowArea.right = 700;
-  DepartureWindowArea.bottom = 400;
+  // Reset all departure windows to a staggered default position.
+  int depIndex = 0;
+  for (auto &area : DepartureWindowAreas) {
+    area.second.left = 500;
+    area.second.top = 300 + 120 * depIndex++;
+  }
   // Reset all arrival runways, including windows that are currently hidden.
   for (const auto &runway : RimcasInstance->MonitoredRunwayArr) {
     RECT &area = TimePopupAreas[getActiveAirport() + "_" + runway.first];
@@ -3241,15 +3251,40 @@ void CSMRRadar::OnRefresh(HDC hDC, int Phase) {
       totalWidth += colFreqWidth + colPadding;
     totalWidth += 5; // Right padding
 
+    // Group departures by runway, one window per runway
+    map<string, vector<pair<string, CRimcas::DepartureInfo>>>
+        departuresByRunway;
+    for (auto &pair : RimcasInstance->DepartedAircraft) {
+      if (!pair.second.dismissed) {
+        departuresByRunway[pair.second.runway].push_back(pair);
+      }
+    }
+    if (showVisualResetPreview) {
+      for (const auto &runway : RimcasInstance->MonitoredRunwayDep) {
+        if (runway.second)
+          departuresByRunway[runway.first];
+      }
+    }
+
+    int windowIndex = 0;
+    for (auto &runwayGroup : departuresByRunway) {
+    string depWindowId = getActiveAirport() + "_" + runwayGroup.first;
+
     int boxHeight =
-        LineSpacing * (RimcasInstance->DepartedAircraft.size() + 1) +
+        LineSpacing * (runwayGroup.second.size() + 1) +
         10; // +1 for header
 
-    // Update the window area dimensions
-    DepartureWindowArea.right = DepartureWindowArea.left + totalWidth;
-    DepartureWindowArea.bottom = DepartureWindowArea.top + boxHeight;
+    // Stagger the default position so new windows don't overlap
+    if (DepartureWindowAreas.find(depWindowId) == DepartureWindowAreas.end())
+      DepartureWindowAreas[depWindowId] = {500, 300 + 120 * windowIndex, 0, 0};
+    windowIndex++;
 
-    CRect DepWindowRect = DepartureWindowArea;
+    // Update the window area dimensions
+    RECT &depArea = DepartureWindowAreas[depWindowId];
+    depArea.right = depArea.left + totalWidth;
+    depArea.bottom = depArea.top + boxHeight;
+
+    CRect DepWindowRect = depArea;
     DepWindowRect.NormalizeRect();
 
     // Draw background
@@ -3260,25 +3295,21 @@ void CSMRRadar::OnRefresh(HDC hDC, int Phase) {
     int headerY = DepWindowRect.top + 3;
     dc.SetTextColor(RGB(33, 33, 33));
 
-    string headerText = "DEPARTURES";
+    string headerText = "DEPARTURES " + runwayGroup.first;
     dc.TextOutA(DepWindowRect.left + DepWindowRect.Width() / 2 -
                     dc.GetTextExtent(headerText.c_str()).cx / 2,
                 headerY, headerText.c_str());
 
     // Add the window itself as a movable object FIRST (so QSY/ROW objects will be on top)
-    AddScreenObject(RIMCAS_DEP_WINDOW, "dep_window", DepWindowRect, true, "");
+    AddScreenObject(RIMCAS_DEP_WINDOW, depWindowId.c_str(), DepWindowRect, true, "");
 
     // Draw each departure row (sorted by time)
     int rowY = DepWindowRect.top + LineSpacing;
     clock_t currentTime = clock();
 
     // Create sorted vector of departures by liftoff time (newest first)
-    vector<pair<string, CRimcas::DepartureInfo>> sortedDepartures;
-    for (auto &pair : RimcasInstance->DepartedAircraft) {
-      if (!pair.second.dismissed) {
-        sortedDepartures.push_back(pair);
-      }
-    }
+    vector<pair<string, CRimcas::DepartureInfo>> sortedDepartures =
+        runwayGroup.second;
     
     // Sort by liftoff time descending (most recent at top)
     std::sort(sortedDepartures.begin(), sortedDepartures.end(),
@@ -3360,6 +3391,7 @@ void CSMRRadar::OnRefresh(HDC hDC, int Phase) {
       }
 
       rowY += LineSpacing;
+    }
     }
   }
 
