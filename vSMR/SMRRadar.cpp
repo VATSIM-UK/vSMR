@@ -335,6 +335,17 @@ void CSMRRadar::OnAsrContentLoaded(bool Loaded) {
   if ((p_value = GetDataFromAsr("DepWindowColTime")) != NULL)
     depWindowShowTime = atoi(p_value) == 1 ? true : false;
 
+  Logger::info("OnAsrContentLoaded: departure settings show=" +
+               std::to_string(showDepartureWindow) + " duration=" +
+               std::to_string(departureDisplayDuration) + " airport=" +
+               getActiveAirport() + " cols(callsign/dest/type/wake/freq/time)=" +
+               std::to_string(depWindowShowCallsign) + "/" +
+               std::to_string(depWindowShowDest) + "/" +
+               std::to_string(depWindowShowAcType) + "/" +
+               std::to_string(depWindowShowWake) + "/" +
+               std::to_string(depWindowShowFreq) + "/" +
+               std::to_string(depWindowShowTime));
+
   string temp;
 
   for (int i = 1; i < 3; i++) {
@@ -400,6 +411,10 @@ void CSMRRadar::OnAsrContentLoaded(bool Loaded) {
 
       if ((p_value = GetDataFromAsr(("DepWindowPosY_" + windowId).c_str())) != NULL)
         depArea.top = atoi(p_value);
+
+      Logger::info("OnAsrContentLoaded: departure window " + windowId +
+                   " pos=(" + std::to_string(depArea.left) + "," +
+                   std::to_string(depArea.top) + ")");
 
       if (rwy.IsElementActive(true, 0) || rwy.IsElementActive(true, 1) ||
           rwy.IsElementActive(false, 0) || rwy.IsElementActive(false, 1)) {
@@ -850,6 +865,8 @@ void CSMRRadar::OnClickScreenObject(int ObjectType, const char *sObjectId,
       string callsign = idStr.substr(4);
       auto it = RimcasInstance->DepartedAircraft.find(callsign);
       if (it != RimcasInstance->DepartedAircraft.end()) {
+        Logger::info("QSY click on " + callsign + " handedOff=" +
+                     std::to_string(it->second.handedOff));
         if (!it->second.handedOff) {
           it->second.handedOff = true;
         } else {
@@ -1305,11 +1322,16 @@ void CSMRRadar::OnFunctionCall(int FunctionId, const char *sItemString,
   // Departure Timer Window function handlers
   if (FunctionId == RIMCAS_DEP_WINDOW_TOGGLE) {
     showDepartureWindow = !showDepartureWindow;
+    Logger::info("Departure window toggled, showDepartureWindow=" +
+                 std::to_string(showDepartureWindow));
     OnAsrContentToBeSaved();
   }
 
   if (FunctionId == RIMCAS_DEP_WINDOW_DURATION) {
     departureDisplayDuration = atoi(sItemString);
+    Logger::info("Departure duration set to " +
+                 std::to_string(departureDisplayDuration) + " (item='" +
+                 string(sItemString) + "')");
     OnAsrContentToBeSaved();
     ShowLists["Departure Timer"] = true;
   }
@@ -1715,6 +1737,10 @@ void CSMRRadar::ResetMonitorVisuals() {
     area.top = 300;
   }
   monitorVisualPreviewUntil = clock() + (5 * CLOCKS_PER_SEC);
+  Logger::info("ResetMonitorVisuals: preview until clock=" +
+               std::to_string(monitorVisualPreviewUntil) + " showDepartureWindow=" +
+               std::to_string(showDepartureWindow) + " departures=" +
+               std::to_string(RimcasInstance->DepartedAircraft.size()));
   OnAsrContentToBeSaved();
   RequestRefresh();
 }
@@ -1983,6 +2009,8 @@ map<string, string> CSMRRadar::GenerateTagData(
 void CSMRRadar::OnFlightPlanDisconnect(CFlightPlan FlightPlan) {
 
   string callsign = string(FlightPlan.GetCallsign());
+  Logger::info("OnFlightPlanDisconnect: " + callsign + " tracked=" +
+               std::to_string(RimcasInstance->DepartedAircraft.count(callsign)));
 
   for (multimap<string, string>::iterator itr = DistanceTools.begin();
        itr != DistanceTools.end(); ++itr) {
@@ -3208,6 +3236,31 @@ void CSMRRadar::OnRefresh(HDC hDC, int Phase) {
   // Departure Timer Window
   // ==========================================
 
+  // Departure window diagnostics, throttled to once per 5 seconds
+  {
+    static clock_t lastDepSnapshot = 0;
+    clock_t nowClock = clock();
+    if (nowClock - lastDepSnapshot >= 5 * CLOCKS_PER_SEC) {
+      lastDepSnapshot = nowClock;
+      string snapshot = "DepWindow snapshot: show=" +
+                        std::to_string(showDepartureWindow) + " preview=" +
+                        std::to_string(showVisualResetPreview) + " duration=" +
+                        std::to_string(departureDisplayDuration) +
+                        " departures=" +
+                        std::to_string(RimcasInstance->DepartedAircraft.size());
+      for (const auto &d : RimcasInstance->DepartedAircraft) {
+        double elapsed = d.second.timerStarted
+                             ? (double)(nowClock - d.second.liftoffTime) / CLOCKS_PER_SEC
+                             : -1.0;
+        snapshot += " [" + d.first + " rwy=" + d.second.runway + " started=" +
+                    std::to_string(d.second.timerStarted) + " elapsed=" +
+                    std::to_string(elapsed) + " dismissed=" +
+                    std::to_string(d.second.dismissed) + "]";
+      }
+      Logger::info(snapshot);
+    }
+  }
+
   if ((showDepartureWindow || showVisualResetPreview) &&
       (!RimcasInstance->DepartedAircraft.empty() || showVisualResetPreview)) {
     // Calculate box dimensions based on content
@@ -3275,14 +3328,26 @@ void CSMRRadar::OnRefresh(HDC hDC, int Phase) {
         10; // +1 for header
 
     // Stagger the default position so new windows don't overlap
-    if (DepartureWindowAreas.find(depWindowId) == DepartureWindowAreas.end())
+    if (DepartureWindowAreas.find(depWindowId) == DepartureWindowAreas.end()) {
       DepartureWindowAreas[depWindowId] = {500, 300 + 120 * windowIndex, 0, 0};
+      Logger::info("DepWindow: created default window " + depWindowId);
+    }
     windowIndex++;
 
     // Update the window area dimensions
     RECT &depArea = DepartureWindowAreas[depWindowId];
     depArea.right = depArea.left + totalWidth;
     depArea.bottom = depArea.top + boxHeight;
+    RECT radarRect = GetRadarArea();
+    if (depArea.left > radarRect.right || depArea.right < radarRect.left ||
+        depArea.top > radarRect.bottom || depArea.bottom < radarRect.top) {
+      Logger::info("DepWindow: " + depWindowId + " is outside radar area rect=(" +
+                   std::to_string(depArea.left) + "," + std::to_string(depArea.top) + "," +
+                   std::to_string(depArea.right) + "," + std::to_string(depArea.bottom) +
+                   ") radar=(" + std::to_string(radarRect.left) + "," +
+                   std::to_string(radarRect.top) + "," + std::to_string(radarRect.right) +
+                   "," + std::to_string(radarRect.bottom) + ")");
+    }
 
     CRect DepWindowRect = depArea;
     DepWindowRect.NormalizeRect();

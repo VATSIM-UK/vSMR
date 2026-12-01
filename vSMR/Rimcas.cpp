@@ -538,6 +538,21 @@ void CRimcas::TrackDeparture(CRadarTarget Rt, CFlightPlan fp,
   string assignedRwy = depRwy.empty() ? arrRwy : depRwy;
   bool onAssignedRunway = onRunway && assignedRwy.length() > 0 && runwayArea.find(assignedRwy) != string::npos;
 
+  // Log (once per callsign and state) why an aircraft on a runway is or isn't tracked
+  if (onRunway && DepartedAircraft.find(callsign) == DepartedAircraft.end()) {
+    static map<string, string> lastRejectReason;
+    string reason = onAssignedRunway
+                        ? "accepted"
+                        : "rejected (runwayArea=" + runwayArea +
+                              ", depRwy='" + depRwy + "', arrRwy='" + arrRwy + "')";
+    if (lastRejectReason[callsign] != reason) {
+      lastRejectReason[callsign] = reason;
+      Logger::info("TrackDeparture: " + callsign + " on runway " + runwayArea +
+                   " -> " + reason + " (gs=" + std::to_string(Rt.GetGS()) +
+                   ", alt=" + std::to_string(Rt.GetPosition().GetPressureAltitude()) + ")");
+    }
+  }
+
   if (onAssignedRunway && DepartedAircraft.find(callsign) == DepartedAircraft.end()) {
     DepartureInfo info;
     info.callsign = callsign;
@@ -573,6 +588,10 @@ void CRimcas::TrackDeparture(CRadarTarget Rt, CFlightPlan fp,
     info.dismissed = false;
 
     DepartedAircraft[callsign] = info;
+    Logger::info("TrackDeparture: Added " + callsign + " runway=" + info.runway +
+                 " sid=" + info.sid + " type=" + info.acType + " groundAlt=" +
+                 std::to_string(info.groundAltitude) + " total=" +
+                 std::to_string(DepartedAircraft.size()));
   }
 
   // Update and start timer once aircraft is airborne
@@ -591,7 +610,9 @@ void CRimcas::TrackDeparture(CRadarTarget Rt, CFlightPlan fp,
     
     // Remove aircraft if above 11000 feet
     if (currentAltitude > 11000) {
-      Logger::info("TrackDeparture: Removing " + callsign + " - above 11000ft (alt=" + std::to_string(currentAltitude) + ")");
+      Logger::info("TrackDeparture: Removing " + callsign + " - above 11000ft (alt=" + std::to_string(currentAltitude) +
+                   ", groundAlt=" + std::to_string(info.groundAltitude) +
+                   ", timerStarted=" + std::to_string(info.timerStarted) + ")");
       DepartedAircraft.erase(callsign);
       return;
     }
@@ -618,6 +639,7 @@ void CRimcas::UpdateDepartureTimer(int departureDisplayDurationSecs, CRadarScree
   vector<string> toRemove;
   for (auto &pair : DepartedAircraft) {
     if (pair.second.dismissed) {
+      Logger::info("UpdateDepartureTimer: Removing " + pair.first + " - dismissed");
       toRemove.push_back(pair.first);
       continue;
     }
@@ -625,6 +647,8 @@ void CRimcas::UpdateDepartureTimer(int departureDisplayDurationSecs, CRadarScree
     // Remove if above 11000 feet
     CRadarTarget rt = instance->GetPlugIn()->RadarTargetSelect(pair.first.c_str());
     if (rt.IsValid() && rt.GetPosition().GetPressureAltitude() > 11000) {
+      Logger::info("UpdateDepartureTimer: Removing " + pair.first + " - above 11000ft (alt=" +
+                   std::to_string(rt.GetPosition().GetPressureAltitude()) + ")");
       toRemove.push_back(pair.first);
       continue;
     }
@@ -634,6 +658,11 @@ void CRimcas::UpdateDepartureTimer(int departureDisplayDurationSecs, CRadarScree
       double elapsedSecs =
           (double)(currentTime - pair.second.liftoffTime) / CLOCKS_PER_SEC;
       if (elapsedSecs >= maxDurationSecs) {
+        Logger::info("UpdateDepartureTimer: Removing " + pair.first + " - expired (elapsed=" +
+                     std::to_string(elapsedSecs) + "s, max=" +
+                     std::to_string(maxDurationSecs) + "s, liftoff=" +
+                     std::to_string(pair.second.liftoffTime) + ", now=" +
+                     std::to_string(currentTime) + ")");
         toRemove.push_back(pair.first);
       }
     }
@@ -647,6 +676,7 @@ void CRimcas::UpdateDepartureTimer(int departureDisplayDurationSecs, CRadarScree
 void CRimcas::DismissDeparture(string callsign) {
   if (DepartedAircraft.find(callsign) != DepartedAircraft.end()) {
     DepartedAircraft[callsign].dismissed = true;
+    Logger::info("DismissDeparture: " + callsign + " marked dismissed");
   }
 }
 

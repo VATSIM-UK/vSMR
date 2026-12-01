@@ -413,6 +413,10 @@ public:
   // -> we can't delete CurrentConfig just yet otherwise we can't save the
   // active profile
   inline virtual void OnAsrContentToBeClosed(void) {
+    Logger::info("OnAsrContentToBeClosed: screen " +
+                 std::to_string((uintptr_t)this) +
+                 " closing, deleting RimcasInstance=" +
+                 std::to_string((uintptr_t)RimcasInstance));
     delete RimcasInstance;
     // delete CurrentConfig;
     delete this;
