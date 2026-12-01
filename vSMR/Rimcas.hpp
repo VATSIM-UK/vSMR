@@ -44,6 +44,7 @@ public:
   // Departure timer info
   struct DepartureInfo {
     string callsign = "";
+    string runway = ""; // Runway area key, e.g. "09L / 27R"
     string sid = ""; // SID/departure
     string acType = "";
     string wakeTurbCat = "";

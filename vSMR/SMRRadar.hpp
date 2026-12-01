@@ -115,7 +115,8 @@ public:
   bool depWindowShowWake = true;
   bool depWindowShowFreq = true;
   bool depWindowShowTime = true;
-  RECT DepartureWindowArea = {500, 300, 700, 400};
+  // One departure window per runway, keyed by "<airport>_<runway>"
+  map<string, RECT> DepartureWindowAreas;
   clock_t monitorVisualPreviewUntil = 0;
 
   map<string, RECT> TimePopupAreas;
@@ -412,6 +413,10 @@ public:
   // -> we can't delete CurrentConfig just yet otherwise we can't save the
   // active profile
   inline virtual void OnAsrContentToBeClosed(void) {
+    Logger::info("OnAsrContentToBeClosed: screen " +
+                 std::to_string((uintptr_t)this) +
+                 " closing, deleting RimcasInstance=" +
+                 std::to_string((uintptr_t)RimcasInstance));
     delete RimcasInstance;
     // delete CurrentConfig;
     delete this;
