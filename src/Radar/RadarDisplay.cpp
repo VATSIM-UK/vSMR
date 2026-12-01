@@ -61,6 +61,10 @@ void RadarDisplay::OnRefresh(HDC hDC, int phase)
 
     Logger::getInstance().debug("OnRefresh: REFRESH_PHASE_BEFORE_TAGS - Drawing aircraft and tags");
 
+    // Reset per-frame tag placement bookkeeping so overlap resolution
+    // only considers tags drawn during this refresh
+    Tag::BeginFrame();
+
     // Draw all aircraft with afterglow - iterate through radar targets, not flight plans!
     // This ensures we get both correlated AND uncorrelated targets
     EuroScopePlugIn::CRadarTarget radarTarget =
